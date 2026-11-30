@@ -1,0 +1,12 @@
+# Render Blueprint: hosts this folder as a free static website.
+# In Render: New + > Blueprint > pick this repository > Apply.
+services:
+  - type: web
+    name: pet-panic
+    runtime: static
+    buildCommand: echo "No build step needed"
+    staticPublishPath: .
+    headers:
+      - path: /*
+        name: Cache-Control
+        value: no-cache

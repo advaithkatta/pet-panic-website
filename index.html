@@ -1,0 +1,898 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>PET PANIC!</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Nunito:wght@700;800;900&display=swap" rel="stylesheet">
+<style>
+/* VOICE: a cheerful arcade cabinet for a pet shop; the game is the whole page.
+   IDEA: the shop's own front counter: deep teal housing around a lit shop floor.
+   PICTURE: the live game canvas, as large as the screen allows, never stretched.
+   COLOUR and TYPE: the game's teal #263b38 housing, butter #f5cf68 accent; Nunito 700 to 900.
+   LAYOUT: canvas centered; a one-line key guide below on keyboards; thumb pads over the corners on touch screens. */
+:root{color-scheme:dark;--bg:#1d2e2b;--ink:#fff5dc;--muted:#c8d8ce;--accent:#f5cf68}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);overflow:hidden;
+  font:700 15px/1.4 Nunito,"Avenir Next",system-ui,sans-serif;-webkit-user-select:none;user-select:none;touch-action:none}
+#app{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;
+  padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+canvas{display:block;border-radius:10px;box-shadow:0 18px 50px rgba(0,0,0,.45),0 0 0 3px #3d5a50;outline:none;cursor:pointer}
+canvas:focus-visible{box-shadow:0 18px 50px rgba(0,0,0,.45),0 0 0 3px var(--accent)}
+#keys{margin-top:12px;color:var(--muted);font-size:14px;text-align:center;padding:0 12px}
+#keys b{color:var(--accent);font-weight:900}
+.touch #keys{display:none}
+#pad,#acts,#top{position:fixed;display:none;gap:10px;z-index:2}
+.touch #pad,.touch #acts,.touch #top{display:grid}
+#pad{left:max(14px,env(safe-area-inset-left));bottom:max(14px,env(safe-area-inset-bottom));
+  grid-template:repeat(3,58px)/repeat(3,58px);gap:4px}
+#acts{right:max(14px,env(safe-area-inset-right));bottom:max(14px,env(safe-area-inset-bottom));grid-template-columns:repeat(2,74px)}
+#top{right:max(10px,env(safe-area-inset-right));top:max(10px,env(safe-area-inset-top));grid-auto-flow:column;gap:8px}
+button{font:900 18px Nunito,system-ui,sans-serif;color:#2a403a;background:rgba(245,207,104,.88);border:0;border-radius:14px;
+  min-width:44px;min-height:44px;touch-action:none;-webkit-tap-highlight-color:transparent}
+button:active,button.on{background:#fff5dc}
+#pad button{background:rgba(255,245,220,.55);border-radius:12px;font-size:22px}
+#pad .u{grid-area:1/2}#pad .l{grid-area:2/1}#pad .r{grid-area:2/3}#pad .d{grid-area:3/2}
+#acts button{height:74px;border-radius:50%;font-size:20px}
+#acts .drop{font-size:14px;background:rgba(200,216,206,.85)}
+#top button{font-size:15px;padding:0 12px;background:rgba(200,216,206,.8)}
+#shop{display:none!important}
+.touch.won #shop{display:grid!important;position:fixed;left:50%;bottom:max(14px,env(safe-area-inset-bottom));transform:translateX(-50%);
+  grid-auto-flow:column;gap:10px;z-index:3}
+#shop button{width:64px;height:52px}
+@media (prefers-reduced-motion:reduce){canvas{transition:none}}
+</style>
+</head>
+<body>
+<div id="app">
+  <canvas id="game" tabindex="0" aria-label="Pet Panic game. Click or tap to start."></canvas>
+  <p id="keys"><b>WASD / arrows</b> move · <b>E</b> care / pick up · <b>Space</b> drop · <b>Enter</b> start shift · <b>1 2 3</b> shop · <b>Esc</b> pause · <b>M</b> music · <b>F</b> fullscreen</p>
+</div>
+<div id="pad" aria-label="Move">
+  <button class="u" data-dir="up" aria-label="Up">▲</button>
+  <button class="l" data-dir="left" aria-label="Left">◀</button>
+  <button class="r" data-dir="right" aria-label="Right">▶</button>
+  <button class="d" data-dir="down" aria-label="Down">▼</button>
+</div>
+<div id="acts">
+  <button class="drop" data-act="drop">DROP</button>
+  <button data-act="interact">E</button>
+</div>
+<div id="top">
+  <button data-act="music" id="musicBtn">♪ ON</button>
+  <button data-act="pause" aria-label="Pause">II</button>
+</div>
+<div id="shop">
+  <button data-act="buy1">1</button><button data-act="buy2">2</button><button data-act="buy3">3</button>
+</div>
+
+<script>
+{
+// ===================== Constants (same values as the Java version) =====================
+const ROOM_W = 900, ROOM_H = 600, ROOM_TOP = 70;
+const SHIFT_SECONDS = 90, INTERACT_RANGE = 60, TARGET_MONEY = 100, MAX_PETS = 4;
+const EXTRA_TIME_COST = 60, PREMIUM_SUPPLIES_COST = 90, SAFETY_NET_COST = 75, PLAYER_SPEED = 300;
+const NAMES = ["Biscuit","Mochi","Rex","Luna","Waffles","Pickles","Bruno","Cleo",
+  "Nacho","Pepper","Bandit","Pockets","Dolly","Marshmallow","Peep","Nugget"];
+const R = Math.random;
+const clamp01 = v => Math.max(0, Math.min(1, v));
+const cx = e => e.x + e.w / 2, cy = e => e.y + e.h / 2;
+const dist = (a, b) => Math.hypot(cx(a) - cx(b), cy(a) - cy(b));
+const overlaps = (a, b) => a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+const clampToRoom = e => { e.x = Math.max(0, Math.min(ROOM_W - e.w, e.x)); e.y = Math.max(ROOM_TOP, Math.min(ROOM_H - e.h, e.y)); };
+const targetMoneyForShift = s => TARGET_MONEY + Math.max(0, s - 1) * 50;
+const isPetUnlocked = (t, s) => t === "DOG" || t === "CAT" || (t === "SHEEP" && s >= 2) || (t === "RACCOON" && s >= 3) || (t === "CHICKEN" && s >= 4);
+
+// ===================== Pets: per-animal numbers and reactions =====================
+const up = v => Math.min(100, v), down = v => Math.max(0, v);
+const SPEC = {
+  DOG:     { size: 34, hunger: 1.3, happy: 1.9, wander: 70, bored: 170, follows: true,
+             bathe: p => { p.cleanliness = up(p.cleanliness + 70); p.happiness = up(p.happiness + 18); },
+             groom: p => { p.cleanliness = up(p.cleanliness + 24); p.happiness = up(p.happiness + 42); },
+             play: p => { p.happiness = up(p.happiness + 45); return true; } },
+  CAT:     { size: 28, hunger: 1.5, happy: 1.0, wander: 45, bored: 30, follows: false,
+             bathe: p => { p.cleanliness = up(p.cleanliness + 60); p.happiness = down(p.happiness - 25); p.health = down(p.health - 5); },
+             groom: p => { p.cleanliness = up(p.cleanliness + 12); p.happiness = up(p.happiness + 28); },
+             play: p => { if (R() < 0.35) return false; p.happiness = up(p.happiness + 50); return true; } },
+  SHEEP:   { size: 34, hunger: 1.1, happy: 1.2, wander: 42, bored: 58, follows: true, special: () => 5 + R() * 4,
+             bathe: p => { p.cleanliness = up(p.cleanliness + 65); p.happiness = down(p.happiness - 10); },
+             groom: p => { p.cleanliness = up(p.cleanliness + 18); p.happiness = up(p.happiness + 50); },
+             play: p => { p.happiness = up(p.happiness + 35); return true; } },
+  RACCOON: { size: 32, hunger: 1.4, happy: 1.3, wander: 58, bored: 80, follows: false, special: () => 2 + R() * 2,
+             bathe: p => { p.cleanliness = up(p.cleanliness + 40); p.happiness = down(p.happiness - 12); },
+             groom: p => { p.cleanliness = up(p.cleanliness + 15); p.happiness = up(p.happiness + 25); },
+             play: p => { p.happiness = up(p.happiness + 38); return true; } },
+  CHICKEN: { size: 28, hunger: 1.7, happy: 1.1, wander: 62, bored: 72, follows: true, special: () => 12 + R() * 7,
+             bathe: p => { p.cleanliness = up(p.cleanliness + 35); p.happiness = down(p.happiness - 20); },
+             groom: p => { p.cleanliness = up(p.cleanliness + 12); p.happiness = up(p.happiness + 18); },
+             play: p => { p.happiness = up(p.happiness + 40); return true; } }
+};
+function makePet(type, name, x, y) {
+  const s = SPEC[type];
+  return { type, name, x, y, w: s.size, h: s.size, state: "IDLE", targetX: x, targetY: y, retargetTimer: 0,
+    hunger: 55 + R() * 25, happiness: 55 + R() * 25, cleanliness: 65 + R() * 25, health: 80 + R() * 20,
+    specialTimer: s.special ? s.special() : 0 };
+}
+const shortName = (name, max) => name.length <= max ? name : name.substring(0, max - 1) + ".";
+
+// Pet behavior: urgent needs win over idle wandering
+function petAI(p, player, dt) {
+  const s = SPEC[p.type];
+  p.hunger = down(p.hunger - s.hunger * dt);
+  p.happiness = down(p.happiness - s.happy * dt);
+  p.cleanliness = down(p.cleanliness - 0.22 * dt);
+  p.health = down(p.health - 0.12 * dt);
+  p.state = p.hunger < 30 ? "HUNGRY" : p.happiness < 25 ? "BORED" : "IDLE";
+  if (p.state === "HUNGRY") {
+    if (s.follows) { if (dist(p, player) > 70) moveToward(p, cx(player), cy(player), 110, dt); }
+    else wander(p, s.wander * 1.5, dt);
+  } else wander(p, p.state === "BORED" ? s.bored : s.wander, dt);
+}
+function wander(p, speed, dt) {
+  p.retargetTimer -= dt;
+  if (p.retargetTimer <= 0 || Math.hypot(p.targetX - cx(p), p.targetY - cy(p)) < 5) {
+    p.targetX = R() * ROOM_W; p.targetY = ROOM_TOP + R() * (ROOM_H - ROOM_TOP); p.retargetTimer = 1 + R() * 3;
+  }
+  moveToward(p, p.targetX, p.targetY, speed, dt);
+}
+function moveToward(e, tx, ty, speed, dt, minDist = 4) {
+  const dx = tx - cx(e), dy = ty - cy(e), d = Math.hypot(dx, dy);
+  if (d < minDist) return;
+  const step = Math.min(speed * dt, d);
+  e.x += dx / d * step; e.y += dy / d * step; clampToRoom(e);
+}
+
+// ===================== The game world (port of GameWorld.java) =====================
+const station = (kind, x, y, w, h) => ({ kind, x, y, w, h });
+const door = station("ENTRANCE", 390, 530, 120, 70);
+const stations = [
+  station("FOOD", 40, 110, 120, 70), station("TOY", 740, 110, 120, 70), station("BATH", 35, 430, 130, 74),
+  station("BRUSH", 735, 430, 130, 74), station("MEDICINE", 385, 430, 130, 74), station("TRASH", 210, 430, 100, 74),
+  station("MULETA", 820, 250, 26, 80), station("SHELF", 230, 190, 165, 52), station("DISPLAY", 505, 190, 165, 52), door];
+const isSolid = s => s.kind !== "ENTRANCE";
+const isInteractable = s => !["ENTRANCE", "SHELF", "DISPLAY"].includes(s.kind);
+const stationDist = (s, e) => {
+  const nx = Math.max(s.x, Math.min(s.x + s.w, cx(e))), ny = Math.max(s.y, Math.min(s.y + s.h, cy(e)));
+  return Math.hypot(cx(e) - nx, cy(e) - ny);
+};
+const UNLOCK = { BATH: 2, BRUSH: 3, MEDICINE: 4, MULETA: 4 };
+
+const W = {
+  player: { x: 430, y: 300, w: 30, h: 30, carrying: "NONE" },
+  customers: [], woolPiles: [], eggs: [], bulls: [], events: [],
+  status: "READY", money: 0, shiftEarnings: 0, served: 0, shiftNumber: 0,
+  timeLeft: SHIFT_SECONDS, elapsed: 0, spawnTimer: 0, bullSpawnTimer: 0,
+  tutorialMessage: null, shopMessage: null, bestPayout: 0, bestGuestName: null,
+  woolPenaltyDebt: 0, nextExtra: 0, nextBonus: 0, activeBonus: 0, nextNets: 0, nets: 0,
+  seen: new Set(), moveX: 0, moveY: 0
+};
+const isUnlocked = kind => !UNLOCK[kind] || W.shiftNumber >= UNLOCK[kind];
+const emit = text => W.events.push(text);
+function emitTutorialOnce(key, text) {
+  emit(text);
+  if (!W.seen.has(key)) { W.seen.add(key); W.tutorialMessage = text; W.status = "PAUSED"; }
+}
+
+function start() {
+  if (W.status === "LOST") return;
+  W.shiftNumber++;
+  W.customers = []; W.woolPiles = []; W.eggs = []; W.bulls = []; W.events = [];
+  W.tutorialMessage = null; W.shopMessage = null;
+  Object.assign(W.player, { x: 430, y: 300, carrying: "NONE" });
+  W.shiftEarnings = 0; W.served = 0; W.elapsed = 0; W.bestPayout = 0; W.bestGuestName = null;
+  W.timeLeft = SHIFT_SECONDS + W.nextExtra; W.nextExtra = 0;
+  W.activeBonus = W.nextBonus; W.nextBonus = 0;
+  W.nets = W.nextNets; W.nextNets = 0;
+  W.status = "RUNNING";
+  if (W.shiftNumber >= 2) emitTutorialOnce("unlock:bath", "Bathing is unlocked! Clean pets stay happier and healthier.");
+  if (W.shiftNumber >= 3) emitTutorialOnce("unlock:brush", "Grooming is unlocked! Brush fluffy friends to keep them happy.");
+  if (W.shiftNumber >= 4) emitTutorialOnce("unlock:medicine", "Medical care is unlocked! Treat the sick and keep the clinic calm.");
+  if (W.shiftNumber >= 4) emitTutorialOnce("unlock:muleta", "The red muleta is on the wall. Use it to lure a bull out the door.");
+  spawnCustomer();
+  W.spawnTimer = 12;
+  W.bullSpawnTimer = 18 + R() * 12;
+}
+
+function buyShopItem(item) {
+  if (W.status !== "WON") return false;
+  const cost = { 1: EXTRA_TIME_COST, 2: PREMIUM_SUPPLIES_COST, 3: SAFETY_NET_COST }[item];
+  if (!cost) return false;
+  if (W.money < cost) { W.shopMessage = "Not enough money for that upgrade."; emit(W.shopMessage); return false; }
+  W.money -= cost;
+  if (item === 1) W.nextExtra += 15; else if (item === 2) W.nextBonus += 10; else W.nextNets++;
+  W.shopMessage = ["", "Extra time bought: +15 seconds next shift.",
+    "Premium supplies bought: +10% customer payments next shift.",
+    "Safety net bought: blocks one bull hit next shift."][item];
+  emit(W.shopMessage);
+  return true;
+}
+
+function togglePause() {
+  if (W.status === "RUNNING") W.status = "PAUSED";
+  else if (W.status === "PAUSED") { W.tutorialMessage = null; W.status = "RUNNING"; }
+}
+
+function update(dt) {
+  if (W.status !== "RUNNING") return;
+  W.elapsed += dt; W.timeLeft -= dt;
+  movePlayer(dt);
+  W.spawnTimer -= dt;
+  if (W.spawnTimer <= 0 && W.customers.length < MAX_PETS) {
+    spawnCustomer();
+    W.spawnTimer = Math.max(9, 24 - W.elapsed / 12) + R() * 6;
+  }
+  if (W.shiftNumber >= 4 && W.bulls.length === 0) {
+    W.bullSpawnTimer -= dt;
+    if (W.bullSpawnTimer <= 0) { spawnBull(); W.bullSpawnTimer = 22 + R() * 18; }
+  }
+  for (const c of W.customers) petAI(c.pet, W.player, dt);
+  updatePetSpecials(dt); updateBulls(dt); updateGroundItems(dt);
+  for (let i = W.customers.length - 1; i >= 0; i--) {
+    const c = W.customers[i];
+    c.timeLeft -= dt;
+    if (c.timeLeft <= 0) { payOut(c); W.customers.splice(i, 1); }
+  }
+  if (W.timeLeft <= 0) {
+    W.timeLeft = 0;
+    for (const c of W.customers) payOut(c);
+    W.customers = [];
+    W.status = W.shiftEarnings >= targetMoneyForShift(W.shiftNumber) ? "WON" : "LOST";
+    if (W.status === "LOST") saveBest();
+  }
+}
+
+function interact() {
+  if (W.status !== "RUNNING") return;
+  const P = W.player;
+  if (P.carrying === "WOOL") {
+    const s = nearestStation();
+    if (s && s.kind === "TRASH") { P.carrying = "NONE"; emit("Wool tossed in the bin"); }
+    return;
+  }
+  if (P.carrying !== "NONE") { const t = nearest(W.customers.map(c => c.pet)); if (t) useItemOn(t); return; }
+  const wool = nearest(W.woolPiles);
+  if (wool) { W.woolPiles.splice(W.woolPiles.indexOf(wool), 1); P.carrying = "WOOL"; emit("Wool picked up. Take it to the bin!"); return; }
+  const s = nearestStation();
+  if (!s || s.kind === "TRASH") return;
+  if (s.kind === "MULETA") {
+    if (W.shiftNumber < 4) { emit("The red muleta unlocks on shift 4."); return; }
+    P.carrying = "MULETA"; emit("You grabbed the red muleta from the wall."); return;
+  }
+  if (!isUnlocked(s.kind)) { emit("Available from shift " + UNLOCK[s.kind]); return; }
+  P.carrying = s.kind;
+  emit("Picked up " + s.kind.toLowerCase());
+}
+
+function drop() {
+  const P = W.player;
+  if (W.status !== "RUNNING" || P.carrying === "NONE") return;
+  if (P.carrying === "WOOL") W.woolPiles.push({ x: cx(P) - 12, y: cy(P) - 9, w: 24, h: 18 });
+  P.carrying = "NONE";
+}
+
+function updatePetSpecials(dt) {
+  for (const c of W.customers) {
+    const p = c.pet;
+    if (p.type === "RACCOON") {
+      p.specialTimer -= dt;
+      if (p.specialTimer <= 0) {
+        const others = W.customers.map(o => o.pet).filter(o => o !== p);
+        const target = others.reduce((b, o) => !b || dist(p, o) < dist(p, b) ? o : b, null);
+        if (target && dist(p, target) <= 82) {
+          const stolen = Math.min(18, target.happiness);
+          target.happiness -= stolen; p.happiness = up(p.happiness + stolen);
+          if (stolen > 0) emit(p.name + " stole " + target.name + "'s fun!");
+        }
+        p.specialTimer = 4.5;
+      }
+    } else if (p.type === "SHEEP") {
+      p.specialTimer -= dt;
+      if (p.specialTimer <= 0) {
+        p.specialTimer = 13 + R() * 7;
+        W.woolPiles.push({ x: cx(p) - 12, y: p.y + p.h - 12, w: 24, h: 18 });
+        emitTutorialOnce("wool:drop", "A sheep dropped wool! Pick it up and toss it in the bin. Each second a wool pile costs $1.");
+      }
+    } else if (p.type === "CHICKEN") {
+      p.specialTimer -= dt;
+      if (p.specialTimer <= 0) {
+        p.specialTimer = 20 + R() * 8;
+        W.eggs.push({ x: cx(p) - 10, y: p.y + p.h - 9, w: 20, h: 24, hatchTimer: 20 });
+        emitTutorialOnce("egg:warn", "An egg has been laid! Stepping on it costs $25 and hatching is messy.");
+      }
+    }
+  }
+}
+
+function updateBulls(dt) {
+  const following = W.player.carrying === "MULETA";
+  for (let i = 0; i < W.bulls.length; i++) {
+    const bull = W.bulls[i];
+    const pets = W.customers.map(c => c.pet);
+    const target = following ? null : pets.reduce((b, o) => !b || dist(bull, o) < dist(bull, b) ? o : b, null);
+    if (following) moveToward(bull, cx(W.player), cy(W.player), 180, dt, 1);
+    else if (target) moveToward(bull, cx(target), cy(target), 150, dt, 1);
+    else moveToward(bull, door.x + door.w / 2, door.y + door.h / 2, 110, dt, 1);
+    let blocked = false;
+    for (let j = 0; j < W.customers.length; j++) {
+      const c = W.customers[j];
+      if (overlaps(bull, c.pet)) {
+        if (W.nets > 0) { W.nets--; W.bulls.splice(i--, 1); emit("Your safety net blocked the bull's charge."); blocked = true; }
+        else { W.customers.splice(j, 1); loseMoney(40); emit(c.pet.name + " was trampled by the bull! -$40"); }
+        break;
+      }
+    }
+    if (blocked) continue;
+    const ddx = Math.max(0, door.x - bull.x, bull.x + bull.w - (door.x + door.w));
+    const ddy = Math.max(0, door.y - bull.y, bull.y + bull.h - (door.y + door.h));
+    if (Math.hypot(ddx, ddy) <= 40) {
+      W.bulls.splice(i--, 1);
+      if (following) emit("The bull followed the muleta out the front door!");
+      else { loseMoney(25); emit("The bull busted through the door! You lost $25."); }
+    }
+  }
+}
+
+function updateGroundItems(dt) {
+  if (W.woolPiles.length === 0) W.woolPenaltyDebt = 0;
+  else {
+    W.woolPenaltyDebt += W.woolPiles.length * dt;
+    while (W.woolPenaltyDebt >= 1) { loseMoney(1); W.woolPenaltyDebt -= 1; }
+  }
+  for (let i = W.eggs.length - 1; i >= 0; i--) {
+    const egg = W.eggs[i];
+    if (overlaps(egg, W.player)) { loseMoney(25); W.eggs.splice(i, 1); emit("SQUISH! Chicken egg: -$25"); continue; }
+    egg.hatchTimer -= dt;
+    if (egg.hatchTimer <= 0) {
+      const chick = makePet("CHICKEN", "Peep", egg.x - 4, egg.y - 5);
+      W.customers.push({ pet: chick, payment: 20, totalTime: 72, timeLeft: 72 });
+      W.eggs.splice(i, 1);
+      emit("An egg hatched into a new chicken!");
+    }
+  }
+}
+
+function useItemOn(p) {
+  const item = W.player.carrying, s = SPEC[p.type];
+  if (item === "FOOD") { p.hunger = up(p.hunger + 45); emit(p.name + " munches happily"); }
+  else if (item === "TOY") emit(s.play(p) ? p.name + " loves the toy" : p.name + " refuses to play. Try again!");
+  else if (item === "BATH") { s.bathe(p); emit(p.name + " got a bath"); }
+  else if (item === "BRUSH") { s.groom(p); emit(p.name + " loves the brushing"); }
+  else if (item === "MEDICINE") { p.health = up(p.health + 50); emit(p.name + " got medical care"); }
+  else return;   // the muleta isn't used on pets
+  W.player.carrying = "NONE";
+}
+
+function payOut(c) {
+  const p = c.pet;
+  let total = p.hunger + p.happiness, bars = 2;
+  if (W.shiftNumber >= 2) { total += p.cleanliness; bars++; }
+  if (W.shiftNumber >= 3) { total += Math.max(p.cleanliness, p.happiness); bars++; }
+  if (W.shiftNumber >= 4) { total += p.health; bars++; }
+  const pay = Math.round(c.payment * (total / bars) / 100 * (100 + W.activeBonus) / 100);
+  W.money += pay; W.shiftEarnings += pay; W.served++;
+  if (W.bestGuestName === null || pay > W.bestPayout || (pay === W.bestPayout && p.name.localeCompare(W.bestGuestName) < 0)) {
+    W.bestPayout = pay; W.bestGuestName = p.name;
+  }
+  emit(pay > 0 ? p.name + " went home happy: +$" + pay : p.name + "'s owner is furious: $0");
+}
+function loseMoney(amount) {
+  const loss = Math.min(W.money, amount);
+  W.money -= loss; W.shiftEarnings = Math.max(0, W.shiftEarnings - loss);
+}
+
+function spawnCustomer() {
+  let name = NAMES[Math.floor(R() * NAMES.length)], tries = 0;
+  while (W.customers.some(c => c.pet.name === name) && tries++ < NAMES.length) name = NAMES[Math.floor(R() * NAMES.length)];
+  const types = ["DOG", "CAT", "SHEEP", "RACCOON", "CHICKEN"].filter(t => isPetUnlocked(t, W.shiftNumber));
+  const type = types[Math.floor(R() * types.length)];
+  const pet = makePet(type, name, door.x + door.w / 2 - 15, door.y + 10);
+  const time = 55 + R() * 25;
+  W.customers.push({ pet, payment: 30 + 5 * Math.floor(R() * 7), totalTime: time, timeLeft: time });
+  emit("A " + type.toLowerCase() + " named " + name + " arrived");
+}
+function spawnBull() {
+  W.bulls.push({ x: 20 + R() * 40, y: 150 + R() * 260, w: 42, h: 42 });
+  emitTutorialOnce("bull:spawn", "A wild bull is loose! Grab the red muleta from the wall and guide it out the door.");
+}
+function movePlayer(dt) {
+  const P = W.player, len = Math.hypot(W.moveX, W.moveY);
+  if (len === 0) return;
+  const vx = W.moveX / len * PLAYER_SPEED * dt, vy = W.moveY / len * PLAYER_SPEED * dt;
+  const blocked = () => stations.some(s => isSolid(s) && overlaps(P, s));
+  P.x += vx; clampToRoom(P); if (blocked()) P.x -= vx;
+  P.y += vy; clampToRoom(P); if (blocked()) P.y -= vy;
+}
+const nearest = list => {
+  let best = null, bd = INTERACT_RANGE;
+  for (const e of list) { const d = dist(e, W.player); if (d < bd) { bd = d; best = e; } }
+  return best;
+};
+function nearestStation() {
+  let best = null, bd = INTERACT_RANGE;
+  for (const s of stations) { if (!isInteractable(s)) continue; const d = stationDist(s, W.player); if (d < bd) { bd = d; best = s; } }
+  return best;
+}
+
+// Best shift reached, kept in this browser only
+let bestShift = 0;
+try { bestShift = +localStorage.getItem("petpanic-best") || 0; } catch (e) {}
+function saveBest() {
+  if (W.shiftNumber > bestShift) { bestShift = W.shiftNumber; try { localStorage.setItem("petpanic-best", bestShift); } catch (e) {} }
+}
+
+// ===================== Drawing (port of GameRenderer.java) =====================
+const canvas = document.getElementById("game"), g = canvas.getContext("2d");
+const FONT = "Nunito, 'Avenir Next', system-ui, sans-serif";
+const FOOD = "#e99b45", FUN = "#e66c87", CLEAN = "#55a9c2", HEALTH = "#59a875", TIME = "#e4bd4d";
+const PRODUCTS = ["#e99554", "#e4ca67", "#72b9a2", "#8b9ec9", "#d78391"];
+const rgba = (r, gg, b, a) => `rgba(${r},${gg},${b},${a})`;
+const fill = c => g.fillStyle = c;
+const stroke = (c, w) => { g.strokeStyle = c; g.lineWidth = w; };
+const font = (w, s) => g.font = `${w} ${s}px ${FONT}`;
+function rrPath(x, y, w, h, aw) {
+  const r = Math.max(0, Math.min(aw / 2, w / 2, h / 2));
+  g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r);
+  g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath();
+}
+const rr = (x, y, w, h, a) => { if (w > 0 && h > 0) { rrPath(x, y, w, h, a); g.fill(); } };
+const srr = (x, y, w, h, a) => { rrPath(x, y, w, h, a); g.stroke(); };
+const ovalPath = (x, y, w, h) => { g.beginPath(); g.ellipse(x + w / 2, y + h / 2, w / 2, h / 2, 0, 0, Math.PI * 2); };
+const oval = (x, y, w, h) => { ovalPath(x, y, w, h); g.fill(); };
+const soval = (x, y, w, h) => { ovalPath(x, y, w, h); g.stroke(); };
+const ln = (a, b, c, d) => { g.beginPath(); g.moveTo(a, b); g.lineTo(c, d); g.stroke(); };
+// JavaFX-style arc: angles in degrees, counterclockwise on screen
+const arc = (x, y, w, h, st, ext) => { g.beginPath(); g.ellipse(x + w / 2, y + h / 2, w / 2, h / 2, 0, -st * Math.PI / 180, -(st + ext) * Math.PI / 180, true); g.stroke(); };
+const tri = (pts) => { g.beginPath(); g.moveTo(pts[0], pts[1]); for (let i = 2; i < pts.length; i += 2) g.lineTo(pts[i], pts[i + 1]); g.closePath(); g.fill(); };
+const text = (s, x, y, align = "center") => { g.textAlign = align; g.fillText(s, x, y); };
+
+const notices = [];
+function pushEvents() {
+  while (W.events.length) {
+    let t = W.events.shift();
+    if (t.length > 46) t = t.substring(0, 43) + "...";
+    notices.push({ text: t, ttl: 4 });
+    if (notices.length > 5) notices.shift();
+  }
+}
+function tickNotices(dt) { for (const n of notices) n.ttl -= dt; while (notices.length && notices[0].ttl <= 0) notices.shift(); }
+
+function draw() {
+  g.lineCap = "square";
+  drawRoom();
+  for (const s of stations) drawStation(s);
+  for (const e of W.eggs) drawEgg(e);
+  for (const w of W.woolPiles) drawWool(w);
+  for (const c of W.customers) drawPet(c);
+  for (const b of W.bulls) drawBull(b);
+  drawPlayer(W.player);
+  drawHud(); drawNotices(); drawOverlay();
+}
+
+function drawRoom() {
+  let gr = g.createLinearGradient(0, ROOM_TOP, 0, ROOM_TOP + 78);
+  gr.addColorStop(0, "#f5f0d8"); gr.addColorStop(1, "#d9e8d0"); fill(gr); g.fillRect(0, ROOM_TOP, ROOM_W, 78);
+  fill("#a8c6b5"); g.fillRect(0, 146, ROOM_W, 8);
+  gr = g.createLinearGradient(0, 154, 0, ROOM_H);
+  gr.addColorStop(0, "#f4e8cc"); gr.addColorStop(1, "#e8dcc0"); fill(gr); g.fillRect(0, 154, ROOM_W, ROOM_H - 154);
+  stroke(rgba(126, 111, 83, .18), 1);
+  for (let x = 0; x <= ROOM_W; x += 60) ln(x, 154, x, ROOM_H);
+  for (let y = 154; y <= ROOM_H; y += 42) ln(0, y, ROOM_W, y);
+  fill(rgba(131, 117, 91, .28));
+  for (let row = 0, y = 175; y < ROOM_H; row++, y += 42)
+    for (let x = row % 2 ? 30 : 0; x < ROOM_W; x += 60) {
+      const px = x + 12, py = y + 9;
+      oval(px + 5, py + 7, 11, 9); oval(px, py, 5, 6); oval(px + 6, py - 3, 5, 6); oval(px + 13, py, 5, 6); oval(px + 18, py + 5, 5, 6);
+    }
+  fill("#d46552"); rr(360, 82, 180, 43, 12);
+  fill("#fff4d5"); font(900, 18); text("PAWS & CO.", 450, 110);
+  fill("#e4f3e9"); rr(12, 82, 115, 44, 8); rr(773, 82, 115, 44, 8);
+  stroke("#8aa99c", 3); srr(12, 82, 115, 44, 8); srr(773, 82, 115, 44, 8);
+  stroke("#a4bcae", 2); ln(69, 83, 69, 125); ln(830, 83, 830, 125);
+  fill("#7f9d8e"); font(800, 9); text("OPEN", 69, 139); text("OPEN", 830, 139);
+}
+
+function drawStation(s) {
+  if (s.kind === "SHELF") return drawShelf(s);
+  if (s.kind === "DISPLAY") return drawDisplay(s);
+  if (s.kind === "ENTRANCE") return drawEntrance(s);
+  if (s.kind === "MULETA") return drawMuleta(s);
+  const locked = !isUnlocked(s.kind);
+  const accent = { FOOD, TOY: FUN, BATH: CLEAN, BRUSH: CLEAN, MEDICINE: HEALTH, TRASH: "#627c70" }[s.kind];
+  fill(rgba(57, 57, 47, .18)); rr(s.x + 3, s.y + 7, s.w, s.h, 15);
+  fill(locked ? "#a9b0a9" : accent); rr(s.x, s.y, s.w, s.h, 15);
+  if (s.kind === "BRUSH" && !locked) { fill(FUN); rr(s.x + s.w - 11, s.y, 11, s.h, 5); }
+  fill(rgba(255, 255, 255, .24)); rr(s.x + 5, s.y + 5, s.w - 10, 9, 8);
+  fill("#fff9e9"); font(900, 13);
+  text({ FOOD: "FOOD BAR", TOY: "TOY SHOP", BATH: "BATH TIME", BRUSH: "GROOMING", MEDICINE: "MEDICARE", TRASH: "WOOL BIN" }[s.kind], s.x + s.w / 2, s.y + 30);
+  drawStationIcon(s, locked);
+  if (locked) { fill("#283c3a"); font(800, 9); text("SHIFT " + UNLOCK[s.kind], s.x + s.w / 2, s.y + s.h - 7); }
+}
+function drawStationIcon(s, locked) {
+  const x = s.x + s.w / 2, y = s.y + 52;
+  if (locked) { stroke("#42524c", 3); srr(x - 6, y - 5, 12, 11, 3); soval(x - 4, y - 11, 8, 10); return; }
+  if (s.kind === "FOOD") { fill("#fff0c7"); oval(x - 22, y - 10, 44, 18); fill("#a95f35"); oval(x - 15, y - 6, 8, 7); oval(x - 3, y - 7, 9, 8); oval(x + 10, y - 5, 7, 6); }
+  else if (s.kind === "TOY") { fill(FUN); oval(x - 18, y - 11, 20, 20); fill("#f4b24f"); oval(x + 2, y - 8, 16, 16); stroke("#fff1c8", 2); ln(x - 15, y - 1, x - 1, y - 1); }
+  else if (s.kind === "BATH") { fill("#ddf8f6"); rr(x - 24, y - 8, 48, 16, 8); stroke("#fff9e9", 3); arc(x - 5, y - 26, 18, 19, 20, 140); }
+  else if (s.kind === "BRUSH") { fill("#fff0d3"); rr(x - 20, y - 12, 40, 13, 7); stroke("#fff0d3", 2); for (let i = -14; i <= 14; i += 7) ln(x + i, y - 12, x + i, y - 18); }
+  else if (s.kind === "MEDICINE") { fill("#f4ffef"); rr(x - 7, y - 13, 14, 27, 4); fill("#60a97a"); g.fillRect(x - 2, y - 8, 4, 17); g.fillRect(x - 7, y - 2, 14, 4); }
+  else if (s.kind === "TRASH") { fill("#d5e0d1"); rr(x - 15, y - 8, 30, 18, 4); fill("#425a4f"); rr(x - 18, y - 12, 36, 5, 3); stroke("#627c70", 2); ln(x - 7, y - 4, x - 7, y + 6); ln(x, y - 4, x, y + 6); ln(x + 7, y - 4, x + 7, y + 6); }
+}
+function drawShelf(s) {
+  fill(rgba(62, 49, 37, .18)); rr(s.x + 4, s.y + 6, s.w, s.h, 8);
+  fill("#9e6945"); rr(s.x, s.y, s.w, s.h, 8); fill("#c48b5e"); rr(s.x + 5, s.y + 5, s.w - 10, s.h - 13, 5);
+  for (let i = 0; i < 5; i++) { const x = s.x + 13 + i * 28; fill(PRODUCTS[i]); rr(x, s.y + 12, 17, 26, 4); fill(rgba(255, 255, 255, .5)); g.fillRect(x + 4, s.y + 16, 9, 3); }
+  fill("#fff0d9"); font(800, 9); text("PET SUPPLIES", s.x + s.w / 2, s.y + s.h - 4);
+}
+function drawDisplay(s) {
+  fill(rgba(57, 57, 47, .18)); rr(s.x + 4, s.y + 6, s.w, s.h, 9);
+  fill("#527d78"); rr(s.x, s.y, s.w, s.h, 9); fill("#d9f0e2"); rr(s.x + 5, s.y + 5, s.w - 10, s.h - 15, 6);
+  fill("#d87865"); oval(s.x + 18, s.y + 12, 23, 18); fill("#f1cb69"); oval(s.x + 69, s.y + 12, 20, 18); fill("#7ca4bf"); oval(s.x + 117, s.y + 12, 25, 18);
+  fill("#fff5dc"); font(800, 9); text("ADOPTION DISPLAY", s.x + s.w / 2, s.y + s.h - 3);
+}
+function drawEntrance(s) {
+  fill(rgba(47, 56, 49, .18)); rr(s.x + 5, s.y + 7, s.w, s.h, 12);
+  fill("#719a8b"); rr(s.x, s.y, s.w, s.h, 12); fill("#d7f0e7"); rr(s.x + 9, s.y + 8, s.w - 18, s.h - 15, 7);
+  stroke("#89aa9e", 3); ln(s.x + s.w / 2, s.y + 9, s.x + s.w / 2, s.y + s.h - 8);
+  fill("#f4c968"); oval(s.x + s.w / 2 - 3, s.y + s.h / 2, 6, 6);
+  fill("#fff5dc"); font(800, 9); text("FRONT DOOR", s.x + s.w / 2, s.y + s.h + 12);
+}
+function drawMuleta(s) {
+  fill(rgba(62, 40, 28, .15)); rr(s.x + 3, s.y + 8, s.w, s.h, 8);
+  fill("#d83d3d"); rr(s.x, s.y, s.w, s.h, 8); fill("#f8d8d8"); rr(s.x + 6, s.y + 10, s.w - 12, s.h - 20, 6);
+  fill("#b91f2d"); rr(s.x + 12, s.y + 18, s.w - 24, (s.h - 32) / 2, 4);
+  fill("#fff6f4"); font(800, 7); text("MULETA", s.x + s.w / 2, s.y + s.h - 8);
+}
+
+function drawPet(c) {
+  const p = c.pet, x = cx(p), base = p.y + p.h, tagY = Math.max(ROOM_TOP + 4, p.y - 101);
+  fill(rgba(255, 250, 234, .96)); rr(x - 59, tagY, 118, 103, 9);
+  stroke("#d2c8a9", 1); srr(x - 59, tagY, 118, 103, 9);
+  fill("#35433d"); font(800, 10); text(shortName(p.name, 9) + "  $" + c.payment, x, tagY + 12);
+  const bars = [["FOOD", p.hunger / 100, FOOD], ["FUN", p.happiness / 100, FUN]];
+  if (W.shiftNumber >= 2) bars.push(["CLEAN", p.cleanliness / 100, CLEAN]);
+  if (W.shiftNumber >= 3) bars.push(["GROOM", Math.max(p.cleanliness, p.happiness) / 100, "#c895d5"]);
+  if (W.shiftNumber >= 4) bars.push(["HEALTH", p.health / 100, HEALTH]);
+  bars.push(["TIME", c.timeLeft / c.totalTime, TIME]);
+  bars.forEach((b, row) => statusBar(x - 52, tagY + 17 + row * 13, b[0], b[1], b[2]));
+  fill(rgba(58, 52, 43, .16)); oval(x - 23, base - 2, 46, 10);
+  ({ DOG: drawDog, CAT: drawCat, RACCOON: drawRaccoon, SHEEP: drawSheep, CHICKEN: drawChicken })[p.type](x, base);
+  if (p.state !== "IDLE") { fill("#fff4dc"); rr(x - 34, base + 15, 68, 17, 8); fill("#ae4e45"); font(800, 10); text(p.state + "!", x, base + 27); }
+}
+function statusBar(x, y, label, pct, color) {
+  const f = clamp01(pct);
+  fill("#24312d"); font(900, 7); text(label, x, y + 7, "left");
+  for (let i = 0; i < 5; i++) {
+    const sx = x + 31 + i * 15;
+    fill("#d7d2c2"); rr(sx, y, 13, 8, 3);
+    if (f >= (i + 1) / 5) { fill(color); rr(sx, y, 13, 8, 3); }
+    else if (f > i / 5) { fill(color); rr(sx, y, 13 * (f * 5 - i), 8, 3); }
+  }
+}
+function drawDog(x, b) {
+  const fur = "#d99352", shade = "#a96338";
+  stroke(shade, 5); g.beginPath(); g.moveTo(x + 15, b - 24); g.bezierCurveTo(x + 30, b - 38, x + 29, b - 18, x + 24, b - 18); g.stroke();
+  fill(fur); oval(x - 21, b - 33, 42, 30);
+  fill(shade); rr(x - 16, b - 12, 8, 15, 4); rr(x + 7, b - 12, 8, 15, 4); oval(x - 14, b - 47, 31, 29); oval(x - 20, b - 43, 11, 19); oval(x + 11, b - 43, 11, 19);
+  fill(fur); oval(x - 19, b - 46, 12, 20); oval(x + 10, b - 46, 12, 20);
+  fill("#f4d0aa"); oval(x - 9, b - 34, 24, 13); fill("#352d2b"); oval(x - 3, b - 34, 8, 6);
+  fill("#fff"); oval(x - 8, b - 43, 5, 6); oval(x + 5, b - 43, 5, 6); fill("#302d2a"); oval(x - 6, b - 41, 3, 4); oval(x + 7, b - 41, 3, 4);
+  stroke("#7b4241", 1.5); arc(x - 3, b - 32, 11, 8, 205, 130);
+  fill("#e66e73"); rr(x - 15, b - 20, 29, 4, 2); fill("#f5ce61"); oval(x - 2, b - 18, 6, 7);
+}
+function drawCat(x, b) {
+  const fur = "#abb1b8", shade = "#737b87";
+  stroke(shade, 5); g.beginPath(); g.moveTo(x + 16, b - 17); g.bezierCurveTo(x + 34, b - 13, x + 28, b - 35, x + 22, b - 29); g.stroke();
+  fill(fur); oval(x - 20, b - 31, 40, 28); rr(x - 14, b - 13, 7, 15, 4); rr(x + 8, b - 13, 7, 15, 4); oval(x - 17, b - 48, 34, 32);
+  tri([x - 17, b - 40, x - 15, b - 58, x - 3, b - 48]); tri([x + 17, b - 40, x + 15, b - 58, x + 3, b - 48]);
+  fill("#dc9e9b"); tri([x - 14, b - 45, x - 14, b - 53, x - 7, b - 48]); tri([x + 14, b - 45, x + 14, b - 53, x + 7, b - 48]);
+  fill("#d8bd8c"); oval(x - 12, b - 38, 9, 12); oval(x + 3, b - 38, 9, 12);
+  fill("#39534b"); oval(x - 9, b - 36, 3, 8); oval(x + 6, b - 36, 3, 8);
+  fill("#d77a84"); oval(x - 2, b - 29, 5, 4);
+  stroke(shade, 1); ln(x - 3, b - 25, x - 14, b - 23); ln(x + 3, b - 25, x + 14, b - 23); ln(x - 3, b - 23, x - 13, b - 19); ln(x + 3, b - 23, x + 13, b - 19);
+  stroke("#e8b55e", 4); ln(x - 12, b - 19, x + 12, b - 19); fill("#f7d16b"); oval(x - 3, b - 18, 6, 6);
+}
+function drawRaccoon(x, b) {
+  const fur = "#92989b", dark = "#45494d";
+  stroke(dark, 7); g.beginPath(); g.moveTo(x + 16, b - 21); g.bezierCurveTo(x + 39, b - 42, x + 37, b - 5, x + 22, b - 9); g.stroke();
+  stroke(fur, 3); ln(x + 24, b - 29, x + 31, b - 22); ln(x + 28, b - 16, x + 34, b - 11);
+  fill(fur); oval(x - 20, b - 32, 40, 29); rr(x - 14, b - 13, 7, 15, 4); rr(x + 8, b - 13, 7, 15, 4);
+  oval(x - 16, b - 49, 32, 31); oval(x - 18, b - 53, 12, 12); oval(x + 6, b - 53, 12, 12);
+  fill("#d39b8e"); oval(x - 14, b - 51, 6, 6); oval(x + 8, b - 51, 6, 6);
+  fill(dark); oval(x - 15, b - 42, 30, 13);
+  fill("#fff"); oval(x - 9, b - 40, 5, 6); oval(x + 4, b - 40, 5, 6);
+  fill("#272c31"); oval(x - 7, b - 38, 3, 4); oval(x + 6, b - 38, 3, 4); oval(x - 3, b - 30, 6, 4);
+  stroke("#f4d36d", 3); ln(x - 10, b - 19, x + 10, b - 19); fill("#f4d36d"); oval(x - 3, b - 18, 6, 6);
+}
+function drawSheep(x, b) {
+  fill("#fff3dc"); oval(x - 22, b - 35, 44, 31); oval(x - 20, b - 43, 17, 18); oval(x - 9, b - 49, 19, 20); oval(x + 4, b - 42, 17, 18);
+  rr(x - 14, b - 12, 7, 15, 4); rr(x + 7, b - 12, 7, 15, 4);
+  fill("#d9aa91"); oval(x - 13, b - 45, 26, 28); oval(x - 18, b - 41, 10, 9); oval(x + 8, b - 41, 10, 9);
+  fill("#fffdf5"); oval(x - 8, b - 37, 5, 7); oval(x + 3, b - 37, 5, 7);
+  fill("#3d3b3a"); oval(x - 6, b - 35, 2.5, 4); oval(x + 5, b - 35, 2.5, 4); oval(x - 2, b - 26, 4, 3);
+  stroke("#a8816d", 1.3); arc(x - 4, b - 25, 8, 6, 205, 130);
+  stroke("#e5bf74", 3); ln(x - 10, b - 19, x + 10, b - 19); fill("#e5bf74"); oval(x - 3, b - 18, 6, 6);
+}
+function drawChicken(x, b) {
+  fill("#f6cf62"); oval(x - 18, b - 38, 36, 34); oval(x - 13, b - 49, 27, 27);
+  fill("#e9b64e"); oval(x - 12, b - 29, 15, 12);
+  fill("#fff9e9"); oval(x - 8, b - 41, 6, 8); oval(x + 3, b - 41, 6, 8);
+  fill("#43372e"); oval(x - 6, b - 38, 3, 5); oval(x + 5, b - 38, 3, 5);
+  fill("#ee8e4f"); tri([x - 3, b - 32, x + 8, b - 29, x - 3, b - 26]);
+  fill("#d95d54"); oval(x - 7, b - 54, 7, 9); oval(x - 1, b - 58, 8, 12); oval(x + 5, b - 53, 7, 8);
+  stroke("#ee8e4f", 2); ln(x - 7, b - 6, x - 8, b - 1); ln(x + 7, b - 6, x + 8, b - 1);
+}
+function drawBull(bull) {
+  const x = cx(bull), y = cy(bull);
+  fill(rgba(52, 46, 38, .2)); oval(x - 18, y + 18, 36, 10);
+  fill("#7b4e37"); oval(x - 15, y - 16, 30, 24); fill("#d3a663"); oval(x - 18, y - 21, 36, 18);
+  fill("#6e4332"); oval(x - 18, y - 20, 10, 8); oval(x + 8, y - 20, 10, 8);
+  fill("#e4d3b7"); oval(x - 9, y - 13, 17, 12);
+  fill("#2e2a2d"); oval(x - 5, y - 11, 4, 4); oval(x + 5, y - 11, 4, 4);
+  stroke("#2e2a2d", 2); ln(x - 4, y - 4, x + 4, y - 4);
+  stroke("#3f3127", 4); ln(x - 18, y + 9, x - 24, y + 17); ln(x + 18, y + 9, x + 24, y + 17); ln(x - 12, y + 18, x - 11, y + 26); ln(x + 12, y + 18, x + 11, y + 26);
+  fill("#7b4e37"); oval(x - 20, y - 18, 8, 10); oval(x + 12, y - 18, 8, 10);
+  fill("#d3a663"); oval(x - 28, y - 2, 10, 12); oval(x + 18, y - 2, 10, 12);
+  fill("#f6dba5"); oval(x + 6, y + 3, 9, 9); oval(x - 15, y + 3, 9, 9);
+}
+function drawEgg(e) {
+  const x = cx(e), y = cy(e);
+  fill(rgba(54, 45, 34, .2)); oval(x - 10, y + 7, 21, 7);
+  g.save(); g.translate(x, y); g.rotate(-12 * Math.PI / 180);
+  fill("#fff4d8"); oval(-8, -12, 16, 24); stroke("#c39b60", 1.3); soval(-8, -12, 16, 24);
+  if (e.hatchTimer < 7) { stroke("#b8824d", 1.5); ln(-4, -2, 0, 1); ln(0, 1, -3, 5); ln(0, 1, 4, -1); }
+  g.restore();
+  fill("#8a6040"); font(900, 8); text("EGG", x, y + 3);
+}
+function drawWool(w) {
+  fill(rgba(54, 45, 34, .16)); oval(w.x + 2, w.y + 12, 24, 7);
+  fill("#fff4dd"); oval(w.x, w.y + 6, 14, 12); oval(w.x + 7, w.y + 2, 14, 15); oval(w.x + 14, w.y + 7, 12, 11);
+  stroke("#cdbd9f", 1); soval(w.x + 7, w.y + 2, 14, 15);
+  fill("#5b6355"); font(800, 7); text("E", w.x + 13, w.y + 14);
+}
+const itemColor = i => ({ FOOD, TOY: FUN, BRUSH: CLEAN, BATH: CLEAN, MEDICINE: HEALTH, WOOL: "#fff4dd", MULETA: "#d83d3d" }[i] || "#fff7e2");
+function drawPlayer(P) {
+  const x = cx(P), y = P.y;
+  fill(rgba(45, 50, 45, .2)); oval(x - 21, y + P.h - 1, 42, 10);
+  stroke("#344a58", 5); ln(x - 7, y + 28, x - 9, y + 40); ln(x + 7, y + 28, x + 9, y + 40);
+  stroke("#f0bd91", 4); ln(x - 11, y + 18, x - 18, y + 27); ln(x + 11, y + 18, x + 18, y + 25);
+  fill("#e46f58"); rr(x - 13, y + 14, 26, 20, 8);
+  fill("#f0bd91"); oval(x - 10, y + 1, 20, 20);
+  fill("#513b36"); oval(x - 11, y, 22, 9); oval(x - 11, y + 4, 5, 8);
+  fill("#27343a"); oval(x - 5, y + 10, 2.5, 3); oval(x + 3, y + 10, 2.5, 3);
+  stroke("#98564a", 1.2); arc(x - 3, y + 12, 7, 5, 205, 130);
+  fill("#f7d36f"); rr(x - 8, y + 20, 16, 12, 4);
+  if (P.carrying !== "NONE") {
+    fill(itemColor(P.carrying)); rr(x + 12, y - 1, 75, 20, 9);
+    if (P.carrying === "BRUSH") { fill(FUN); rr(x + 78, y - 1, 9, 20, 8); }
+    fill("#35433d"); font(800, 9); text(P.carrying, x + 49, y + 12);
+  }
+}
+
+function drawHud() {
+  fill("#263b38"); g.fillRect(0, 0, ROOM_W, ROOM_TOP); fill("#3d5a50"); g.fillRect(0, 65, ROOM_W, 5);
+  fill("#f5cf68"); rr(16, 15, 69, 39, 10);
+  fill("#2a403a"); font(900, 10); text("SHIFT", 50, 29); font(900, 15); text(String(Math.max(1, W.shiftNumber)), 50, 46);
+  const t = Math.ceil(W.timeLeft);
+  fill("#fff"); font(900, 16); text(Math.floor(t / 60) + ":" + String(t % 60).padStart(2, "0"), 100, 30, "left");
+  fill("#c8d8ce"); font(800, 9); text("SHIFT CLOCK", 100, 48, "left");
+  fill("#172623"); rr(154, 19, 174, 18, 8); stroke("#f5cf68", 2); srr(154, 19, 174, 18, 8);
+  const pct = clamp01(W.timeLeft / SHIFT_SECONDS);
+  fill(pct < .25 ? "#f16b59" : "#7bd4a8"); rr(157, 22, 168 * pct, 12, 6);
+  fill("#f5cf68"); font(900, 17); text("$" + W.money, 359, 31, "left");
+  fill("#c8d8ce"); font(800, 9); text("EARN $" + W.shiftEarnings + "/$" + targetMoneyForShift(Math.max(1, W.shiftNumber)), 350, 48, "left");
+  fill("#516c60"); rr(425, 17, 1.5, 38, 1);
+  fill("#fff"); font(800, 11); text("CARRY", 444, 28, "left");
+  fill(itemColor(W.player.carrying)); font(900, 13); text(W.player.carrying === "NONE" ? "EMPTY" : W.player.carrying, 444, 47, "left");
+  fill("#516c60"); rr(596, 17, 1.5, 38, 1);
+  fill("#fff"); font(800, 11); text("PETS " + W.customers.length + "/" + MAX_PETS, 615, 29, "left");
+  fill("#c8d8ce"); font(800, 9); text(touchUI ? "E: CARE / PICKUP   DROP: DROP" : "E: CARE / PICKUP   SPACE: DROP", 615, 47, "left");
+  fill("#f5cf68"); font(900, 10); text((touchUI ? "♪ " : "M  ") + "MUSIC " + (music.on ? "ON" : "OFF"), 805, 31, "left");
+  fill("#c8d8ce"); font(800, 9); text(touchUI ? "ARROW PAD" : "WASD / ARROWS", 805, 48, "left");
+}
+function drawNotices() {
+  font(900, 13); let y = 89;
+  for (const n of notices) {
+    fill(rgba(38, 59, 56, Math.min(.94, n.ttl))); rr(ROOM_W - 355, y - 15, 337, 24, 9);
+    fill(rgba(255, 250, 234, Math.min(1, n.ttl))); text(n.text, ROOM_W - 28, y + 1, "right");
+    y += 29;
+  }
+}
+function wrap(s, max) {
+  const lines = []; let rest = s.trim();
+  while (rest.length > max) { let cut = rest.lastIndexOf(" ", max); if (cut <= 0) cut = max; lines.push(rest.substring(0, cut).trim()); rest = rest.substring(cut).trim(); }
+  if (rest) lines.push(rest);
+  return lines;
+}
+const title = (s, y) => { font(900, 48); text(s, ROOM_W / 2, y); };
+const line = (s, y) => { font(800, 16); text(s, ROOM_W / 2, y); };
+const hint = (keys, touch) => touchUI ? touch : keys;
+function drawOverlay() {
+  if (W.status === "RUNNING") return;
+  fill(rgba(24, 39, 36, .83)); g.fillRect(0, 0, ROOM_W, ROOM_H); fill("#fff5dc");
+  if (W.status === "PAUSED" && W.tutorialMessage) {
+    title("NEW MECHANIC!", 220);
+    let y = 290; for (const s of wrap(W.tutorialMessage, 70)) { line(s, y); y += 28; }
+    line(hint("Press ESC", "Tap the game") + " to get back to work and keep the shop running.", y + 22);
+    return;
+  }
+  if (W.status === "READY") {
+    title("PET PANIC!", 196);
+    line("Run the shop, care for every guest, and earn $" + targetMoneyForShift(1) + " this shift.", 258);
+    line("Only dogs and cats are available in shift 1. Later shifts unlock sheep, raccoons, and chickens.", 291);
+    line(hint("WASD / arrows move   E interact   SPACE drop   ESC pause   M music", "Arrow pad moves   E interact   DROP drops   II pause   ♪ music"), 324);
+    line("Raccoons swipe fun. Pick up sheep wool with E and drop it in the wool bin.", 357);
+    line("Avoid chicken eggs: they hatch if ignored, or cost $25 if you step on them.", 390);
+    line("Bath unlocks shift 2, brush shift 3, medicine and the muleta unlock at shift 4.", 423);
+    fill("#f5cf68"); line(hint("Press ENTER", "Tap the game") + " to start shift 1", 470);
+    if (bestShift > 0) { fill("#c8d8ce"); line("Your best: reached shift " + bestShift, 505); }
+  } else if (W.status === "PAUSED") {
+    title("PAUSED", 275); line(hint("Press ESC", "Tap the game") + " to get back to work", 330);
+  } else if (W.status === "WON") {
+    title("SHIFT COMPLETE!", 170);
+    let summary = "Shift " + W.shiftNumber + "   Earned $" + W.shiftEarnings + " of $" + targetMoneyForShift(W.shiftNumber) + "   Pets served: " + W.served;
+    if (W.bestGuestName) summary += "   Top guest: " + W.bestGuestName + " ($" + W.bestPayout + ")";
+    line(summary, 218);
+    line("Wallet: $" + W.money + "     SHOP - " + hint("press 1, 2 or 3", "tap 1, 2 or 3 below") + " to buy upgrades", 262);
+    line("1  Extra time +15 seconds  -  $" + EXTRA_TIME_COST, 318);
+    line("2  Premium supplies +10% payments  -  $" + PREMIUM_SUPPLIES_COST, 354);
+    line("3  Safety net blocks one bull hit  -  $" + SAFETY_NET_COST, 390);
+    if (W.shopMessage) line(W.shopMessage, 424);
+    fill("#f5cf68"); line(hint("Press ENTER", "Tap the game") + " to start the next shift", 456);
+  } else if (W.status === "LOST") {
+    title("GAME OVER", 205);
+    line("Shift " + W.shiftNumber + "   Earned $" + W.shiftEarnings + " of $" + targetMoneyForShift(W.shiftNumber), 275);
+    line("You missed the goal. The shop is closed.", 330);
+    if (bestShift > 0) line("Your best: reached shift " + bestShift, 365);
+    fill("#f5cf68"); line(hint("Press ENTER", "Tap the game") + " to open a new shop", 420);
+  }
+}
+
+// ===================== Music: the Java tune, played with Web Audio =====================
+const music = {
+  on: true, ctx: null, master: null, next: 0, timer: 0,
+  TICK: 60 / 128 / 24, LOOP: 384 * (60 / 128 / 24),
+  start() {
+    if (this.ctx) return;
+    try {
+      this.ctx = new (window.AudioContext || window.webkitAudioContext)();
+      this.master = this.ctx.createGain(); this.master.gain.value = 0.16; this.master.connect(this.ctx.destination);
+      this.noise = this.ctx.createBuffer(1, this.ctx.sampleRate * 0.3, this.ctx.sampleRate);
+      const d = this.noise.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+      this.next = this.ctx.currentTime + 0.1;
+      this.timer = setInterval(() => this.schedule(), 400); this.schedule();
+      if (!this.on) this.ctx.suspend();
+    } catch (e) { this.ctx = null; }
+  },
+  toggle() {
+    this.on = !this.on;
+    if (this.ctx) (this.on ? this.ctx.resume() : this.ctx.suspend()).catch(() => {});
+    else if (this.on) this.start();
+    musicBtn.textContent = "♪ " + (this.on ? "ON" : "OFF");
+  },
+  schedule() {
+    while (this.next < this.ctx.currentTime + 1.5) { this.loop(this.next); this.next += this.LOOP; }
+  },
+  note(type, midi, vel, t, dur, vol) {
+    const c = this.ctx, o = c.createOscillator(), a = c.createGain();
+    o.type = type; o.frequency.value = 440 * 2 ** ((midi - 69) / 12);
+    const peak = vel / 127 * vol / 127;
+    a.gain.setValueAtTime(0, t); a.gain.linearRampToValueAtTime(peak, t + 0.01); a.gain.exponentialRampToValueAtTime(0.0008, t + dur);
+    o.connect(a); a.connect(this.master); o.start(t); o.stop(t + dur + 0.02);
+  },
+  drum(kind, t) {
+    const c = this.ctx, a = c.createGain(); a.connect(this.master);
+    if (kind === 36) {
+      const o = c.createOscillator(); o.frequency.setValueAtTime(130, t); o.frequency.exponentialRampToValueAtTime(42, t + 0.14);
+      a.gain.setValueAtTime(0.7, t); a.gain.exponentialRampToValueAtTime(0.001, t + 0.18); o.connect(a); o.start(t); o.stop(t + 0.2);
+    } else {
+      const s = c.createBufferSource(), f = c.createBiquadFilter(); s.buffer = this.noise;
+      f.type = kind === 42 ? "highpass" : "bandpass"; f.frequency.value = kind === 42 ? 7000 : 1800;
+      const len = kind === 42 ? 0.05 : 0.13;
+      a.gain.setValueAtTime(kind === 42 ? 0.25 : 0.4, t); a.gain.exponentialRampToValueAtTime(0.001, t + len);
+      s.connect(f); f.connect(a); s.start(t); s.stop(t + len + 0.02);
+    }
+  },
+  loop(t0) {
+    const T = this.TICK;
+    const melody = [67,0,71,74,76,74,71,67, 69,0,74,76,79,76,74,69, 71,0,74,76,78,76,74,71, 67,71,74,76,79,76,74,71];
+    melody.forEach((n, i) => n && this.note("triangle", n, 74, t0 + i * 12 * T, 10 * T + 0.08, 72));
+    [55,0,59,0,62,0,67,0,55,0,59,0,62,0,67,0].forEach((n, i) => n && this.note("sine", n, 44, t0 + i * 24 * T, 16 * T + 0.1, 54));
+    [43,43,45,48,43,43,45,50,41,41,43,46,41,41,43,48].forEach((n, i) => this.note("square", n, 42, t0 + i * 24 * T, 18 * T, 34));
+    [36,0,36,0,42,0,38,0,36,0,36,0,42,0,38,0].forEach((n, i) => n && this.drum(n, t0 + i * 24 * T));
+  }
+};
+
+// ===================== Input: keyboard and touch =====================
+const held = new Set(), pad = { up: false, down: false, left: false, right: false };
+let touchUI = matchMedia("(pointer: coarse)").matches;
+const musicBtn = document.getElementById("musicBtn");
+function setTouchUI(on) { touchUI = on; document.body.classList.toggle("touch", on); resize(); }
+function firstGesture() { music.start(); }
+function enterOrTap() {
+  if (W.status === "READY" || W.status === "WON") start();
+  else if (W.status === "LOST") restart();
+}
+function restart() {
+  Object.assign(W, { status: "READY", money: 0, shiftNumber: 0, shiftEarnings: 0, served: 0, timeLeft: SHIFT_SECONDS,
+    nextExtra: 0, nextBonus: 0, nextNets: 0, customers: [], woolPiles: [], eggs: [], bulls: [], events: [], seen: new Set() });
+  notices.length = 0;
+}
+function toggleFullscreen() {
+  try {
+    if (document.fullscreenElement) document.exitFullscreen();
+    else document.documentElement.requestFullscreen().catch(() => {});
+  } catch (e) {}
+}
+const MOVE_KEYS = ["KeyW", "KeyA", "KeyS", "KeyD", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space"];
+addEventListener("keydown", e => {
+  if (MOVE_KEYS.includes(e.code)) e.preventDefault();
+  firstGesture();
+  if (touchUI && !e.repeat) setTouchUI(false);
+  if (e.repeat || held.has(e.code)) return;
+  held.add(e.code);
+  switch (e.code) {
+    case "Enter": case "NumpadEnter": enterOrTap(); break;
+    case "KeyE": interact(); break;
+    case "Space": drop(); break;
+    case "Escape": case "KeyP": togglePause(); break;
+    case "Digit1": case "Numpad1": buyShopItem(1); break;
+    case "Digit2": case "Numpad2": buyShopItem(2); break;
+    case "Digit3": case "Numpad3": buyShopItem(3); break;
+    case "KeyM": music.toggle(); break;
+    case "KeyF": toggleFullscreen(); break;
+  }
+});
+addEventListener("keyup", e => held.delete(e.code));
+addEventListener("blur", () => { held.clear(); for (const k in pad) pad[k] = false; });
+
+canvas.addEventListener("pointerdown", e => {
+  canvas.focus(); firstGesture();
+  if (e.pointerType === "touch" && !touchUI) setTouchUI(true);
+  if (W.status === "PAUSED") togglePause(); else enterOrTap();
+});
+for (const b of document.querySelectorAll("#pad button")) {
+  const dir = b.dataset.dir;
+  const on = e => { e.preventDefault(); firstGesture(); pad[dir] = true; b.classList.add("on"); };
+  const off = () => { pad[dir] = false; b.classList.remove("on"); };
+  b.addEventListener("pointerdown", on); b.addEventListener("pointerup", off);
+  b.addEventListener("pointercancel", off); b.addEventListener("pointerleave", off);
+}
+const ACTS = { interact, drop, pause: () => { if (W.status === "RUNNING" || W.status === "PAUSED") togglePause(); },
+  music: () => music.toggle(), buy1: () => buyShopItem(1), buy2: () => buyShopItem(2), buy3: () => buyShopItem(3) };
+for (const b of document.querySelectorAll("[data-act]"))
+  b.addEventListener("pointerdown", e => { e.preventDefault(); firstGesture(); ACTS[b.dataset.act](); });
+
+// ===================== Sizing and the game loop =====================
+function resize() {
+  const keysH = touchUI ? 0 : document.getElementById("keys").offsetHeight + 12;
+  const availW = innerWidth - 16, availH = innerHeight - 16 - keysH;
+  const scale = Math.min(availW / ROOM_W, availH / ROOM_H);
+  const w = Math.floor(ROOM_W * scale), h = Math.floor(ROOM_H * scale), dpr = Math.min(window.devicePixelRatio || 1, 2);
+  canvas.style.width = w + "px"; canvas.style.height = h + "px";
+  canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr);
+  g.setTransform(canvas.width / ROOM_W, 0, 0, canvas.height / ROOM_H, 0, 0);
+}
+addEventListener("resize", resize);
+setTouchUI(touchUI);
+
+let last = 0;
+function frame(now) {
+  const dt = last ? Math.min(0.05, (now - last) / 1000) : 0;
+  last = now;
+  const k = c => held.has(c);
+  W.moveX = ((k("KeyD") || k("ArrowRight") || pad.right) ? 1 : 0) - ((k("KeyA") || k("ArrowLeft") || pad.left) ? 1 : 0);
+  W.moveY = ((k("KeyS") || k("ArrowDown") || pad.down) ? 1 : 0) - ((k("KeyW") || k("ArrowUp") || pad.up) ? 1 : 0);
+  update(dt);
+  pushEvents(); tickNotices(dt);
+  document.body.classList.toggle("won", W.status === "WON");
+  try { draw(); } catch (e) { console.error(e); }
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+canvas.focus();
+}
+</script>
+</body>
+</html>
